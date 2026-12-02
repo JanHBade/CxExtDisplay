@@ -1,14 +1,23 @@
 
 #include <FS.h>
 #include <WiFi.h>
-#include <WebServer.h>
 #include <Wire.h>
 #include <TFT_eSPI.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
-#include <PageBuilder.h>
-#include <AutoConnect.h>
 #include <FT6236.h>
+
+#include <secrets.h>
+#ifndef WIFI_SSID
+#define WIFI_SSID "Your WiFi SSID"
+#endif
+#ifndef WIFI_PASSWORD
+#define WIFI_PASSWORD "Your WiFi PASSWORD"
+#endif
+#ifndef CX_OSD_URL
+#define CX_OSD_URL "http://test.com:1337/api/osd/"
+#endif
+
 
 #define ZEILENHOEHE 22
 
@@ -28,33 +37,10 @@ HTTPClient http;
 
 //Touch
 FT6236 ts = FT6236();
+#define SDA 26
+#define SCL 27
 
 StaticJsonDocument<1024> doc;
-
-WebServer Server;
-AutoConnect       Portal(Server);
-AutoConnectConfig Config;
-
-ACText(start, "start");
-AutoConnectAux RootPage("/", "Startseite", false, {
-  start,
-    });
-
-ACInput(url, "http://Bastet.lan:1337/api/osd/", "URL");
-ACSubmit(btnsave, "&#220;bernehmen", "/save");
-ACSubmit(discard, "Abbrechen", "/_ac");
-AutoConnectAux settings("/settings", "Server Einstellungen", true, {
-  url,
-  btnsave,
-  discard
-    });
-
-ACText(caption2, "Gespeichert");
-ACText(parameters);
-AutoConnectAux save("/save", "gespeichert", false, {
-  caption2,
-  parameters
-    });
 
 void setMessage(String msg, int y_pos, uint16_t color)
 {
@@ -189,32 +175,29 @@ void setup()
     tft.println("Startup"); 
 
     tft.println("Starting Wifi Config");
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect();
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    while (WiFi.status() != WL_CONNECTED)
+    {
+        delay(500);
+        Serial.print(".");
+    }
+    Serial.println("");
 
-    Config.autoReconnect = true;
-    Config.retainPortal = true;
-    Portal.config(Config);
+    tft.println("Connected "+ WiFi.localIP().toString());
+    configTzTime( defaultTimezone, ntpServer); //sets TZ and starts NTP sync
 
-    Portal.join({ RootPage,settings,save });
-
-    if (Portal.begin())
-    {        
-        tft.println("Connected "+ WiFi.localIP().toString());
-
-        WiFi.enableAP(false);
-
-        configTzTime( defaultTimezone, ntpServer); //sets TZ and starts NTP sync
-
-        if (!getLocalTime(&timeinfo))
-        {
-            tft.println("Fehler NTP");
-        }
-        else
-        {
-            tft.println("NTP OK");
-        }
+    if (!getLocalTime(&timeinfo))
+    {
+        tft.println("Fehler NTP");
+    }
+    else
+    {
+        tft.println("NTP OK");
     }
 
-    if (!ts.begin(40,26,27))
+    if (!ts.begin(40, SDA, SCL))
     {
         Serial.println("[WARNING]: Unable to start the capacitive touchscreen.");
     }
@@ -262,8 +245,7 @@ void loop()
         http.useHTTP10(true);
         http.setConnectTimeout(3000);
         http.setTimeout(3000);
-        //http.begin("http://Bastet.lan:1337/api/osd/");
-        http.begin(url.value);
+        http.begin(CX_OSD_URL);
         int result = http.GET();
         //tft.println(result);
 
@@ -308,11 +290,21 @@ void loop()
 
                 String s = value.as<String>();
                 if(s != "null")
-                {  
-                    s.replace("<APP>", "");
-                    s.replace("%    ","%");
-                    s.replace("C  ","C");
-                    s.trim();
+                {
+                    if (!s.startsWith("Core #"))
+                    {
+                        for (unsigned int i = 1; i < s.length();)
+                        {
+                            if (s[i] == ' ' && s[i - 1] == ' ')
+                            {
+                                s.remove(i, 1);
+                            }
+                            else
+                            {    
+                                i++;
+                            }
+                        }
+                    }                   
                     setMessage(s, i, TFT_GREEN);
                     
                     i += ZEILENHOEHE;
@@ -387,7 +379,6 @@ void loop()
 
     for (int i = 0;i < 500;i++)
     {
-        Portal.handleClient();        
         delay(1);
     }
 }
